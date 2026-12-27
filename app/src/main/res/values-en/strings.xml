@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MindPage</string>
+    <string name="open_pdf">Open PDF</string>
+    <string name="recent">Recent</string>
+    <string name="favorites">Favorites</string>
+    <string name="resume">Resume Reading</string>
+    <string name="empty_recent">No files opened yet. Tap \"Open PDF\" to start.</string>
+    <string name="empty_fav">No favorite files.</string>
+    <string name="pages_fmt">%1$d pages</string>
+    <string name="page_of">Page %1$d of %2$d</string>
+    <string name="go_to_page">Go to page</string>
+    <string name="page_number">Page number</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="night_mode">Night Mode</string>
+    <string name="share">Share</string>
+    <string name="back">Back</string>
+    <string name="favorite">Favorite</string>
+    <string name="more">More</string>
+    <string name="remove_from_list">Remove from list</string>
+    <string name="opening">Opening…</string>
+    <string name="err_encrypted">This PDF is password protected. Password support will be added in a future update.</string>
+    <string name="err_corrupt">The PDF file is corrupted or unreadable.</string>
+    <string name="err_unreadable">Cannot access file. Please re-open via \"Open PDF\".</string>
+    <string name="err_share">Unable to share file.</string>
+</resources>

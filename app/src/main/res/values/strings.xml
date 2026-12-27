@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MindPage</string>
+    <string name="open_pdf">باز کردن PDF</string>
+    <string name="recent">اخیر</string>
+    <string name="favorites">مورد علاقه</string>
+    <string name="resume">ادامه مطالعه</string>
+    <string name="empty_recent">هنوز فایلی باز نکرده‌اید. روی «باز کردن PDF» بزنید.</string>
+    <string name="empty_fav">فایل مورد علاقه‌ای ندارید.</string>
+    <string name="pages_fmt">%1$d صفحه</string>
+    <string name="page_of">صفحه %1$d از %2$d</string>
+    <string name="go_to_page">رفتن به صفحه</string>
+    <string name="page_number">شماره صفحه</string>
+    <string name="ok">تأیید</string>
+    <string name="cancel">انصراف</string>
+    <string name="night_mode">حالت شب</string>
+    <string name="share">اشتراک‌گذاری</string>
+    <string name="back">بازگشت</string>
+    <string name="favorite">علاقه‌مندی</string>
+    <string name="more">بیشتر</string>
+    <string name="remove_from_list">حذف از فهرست</string>
+    <string name="opening">در حال باز کردن…</string>
+    <string name="err_encrypted">این PDF رمزگذاری شده است. پشتیبانی از رمز عبور در مرحله‌ی بعد اضافه می‌شود.</string>
+    <string name="err_corrupt">فایل PDF خراب است یا قابل خواندن نیست.</string>
+    <string name="err_unreadable">دسترسی به فایل ممکن نشد. دوباره آن را از «باز کردن PDF» انتخاب کنید.</string>
+    <string name="err_share">اشتراک‌گذاری ممکن نشد.</string>
+</resources>
