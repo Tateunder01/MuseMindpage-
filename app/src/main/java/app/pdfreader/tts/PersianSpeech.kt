@@ -194,7 +194,9 @@ object PersianSpeech {
                 var end = m.range.last + 1
                 while (end < s.length && s[end] !in ".!?؟۔…\n") end++
                 if (end < s.length) end++
-                out = out.removeRange(m.range.first - shift, end - shift)
+                val from = (m.range.first - shift).coerceIn(0, out.length)
+                val to = (end - shift).coerceIn(from, out.length)
+                out = out.removeRange(from, to)
                 shift += end - m.range.first
             } else {
                 seen += key
@@ -265,7 +267,7 @@ object PersianSpeech {
     }
 
     private fun spokenDigits(digits: String): String =
-        digits.map { c -> if (c.isDigit()) ones[c - '0'] else c.toString() }.joinToString(" ")
+        digits.map { c -> if (c in '0'..'9') ones[c - '0'] else c.toString() }.joinToString(" ")
 
     private fun spokenInt(raw: String): String {
         val n = raw.trimStart('0').ifEmpty { "0" }.toLongOrNull() ?: return raw
