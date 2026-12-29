@@ -19,7 +19,6 @@ import app.pdfreader.ai.SettingsRepo
 import app.pdfreader.ai.TextQuality
 import app.pdfreader.ai.Wav
 import app.pdfreader.ai.plainForSpeech
-import app.pdfreader.ai.splitLongSentence
 import app.pdfreader.ai.sha256
 import app.pdfreader.core.pdf.PdfDocument
 import app.pdfreader.ui.TextPick
@@ -563,7 +562,7 @@ class ReadAloudController(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    failFor(page, "آماده‌سازی این صفحه ممکن نشد. دوباره تلاش کنید.")
+                    failFor(page, "خطای آماده‌سازی صفحه: " + (e.message ?: e.javaClass.simpleName))
                     null
                 }
             }
@@ -587,17 +586,8 @@ class ReadAloudController(
         if (d == null) return null
         val s = settings.state.value
 
-        val ex = try {
-            texts.extract(d, uri, page, s) { phase ->
-                if (page == _state.value.page) _state.update { it.copy(status = phase) }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            // A cleanup/OCR-stage failure must not kill reading: fall back to the raw speech layer.
-            val raw = try { textEngine.pageTextForSpeech(uri, page) } catch (_: Throwable) { null }
-            if (!raw.isNullOrBlank()) PT.Ok(raw, "pdf text", false)
-            else { failFor(page, "آماده‌سازی این صفحه ممکن نشد. دوباره تلاش کنید."); return null }
+        val ex = texts.extract(d, uri, page, s) { phase ->
+            if (page == _state.value.page) _state.update { it.copy(status = phase) }
         }
         var text = when (ex) {
             is PT.Ok -> ex.text
@@ -677,11 +667,7 @@ class ReadAloudController(
         }
 
         val spoken = text.lines().filterNot { it.trimStart().startsWith("|") }.joinToString("\n")
-        val sentences = try {
-            splitSentences(plainForSpeech(spoken))
-        } catch (_: Throwable) {
-            plainForSpeech(spoken).lines().map { it.trim() }.filter { it.isNotEmpty() }
-        }
+        val sentences = splitSentences(plainForSpeech(spoken))
         var rects: List<List<NRect>>? = null
         var ranges: List<IntRange?>? = null
         val chars: PageChars? = null
@@ -757,13 +743,7 @@ class ReadAloudController(
         val geminiRouting = if (sentences.isEmpty()) null
             else HybridMediaRouter.decideTtsRouting(sentences.take(3).joinToString(" "), m, s)
         val geminiVoice = geminiRouting?.useGemini == true
-        // Speech-only vowel marks harvested from the cleanup/translation request that already ran for this
-        // page (no extra request). Display sentences and highlight mapping stay unmarked; a marked variant
-        // is used only when it is word-for-word the display sentence, otherwise the plain sentence is spoken.
-        val spokenSentences = if (geminiRouting?.isPersian == true) {
-            sentences.map { sent -> try { texts.diacritizedSentence(sent) } catch (_: Exception) { null } ?: sent }
-        } else sentences
-        return Plan(page, sentences, buildChunks(spokenSentences, quotaSaving = geminiVoice, spelled = geminiRouting?.isPersian == true && s.persianVoiceStyle), rtl, rects, note, ranges, chars, labels)
+        return Plan(page, sentences, buildChunks(sentences, quotaSaving = geminiVoice, spelled = geminiRouting?.isPersian == true && s.persianVoiceStyle), rtl, rects, note, ranges, chars, labels)
     }
 
     private fun buildEngineLabels(ocrModel: String?, translationModel: String?, sample: String, readMode: ReadMode, s: ReadingSettings): List<String> {
@@ -1671,19 +1651,13 @@ class ReadAloudController(
                 if (s.isNotEmpty()) out += s
             }
         }
-        // Very long sentences are read in one breath and are where the voice swaps words (حداقل/حداکثر).
-        // Splitting them at commas gives breathing points and a finer highlight step at the same time;
-        // each piece is still a substring of the page, so sentence-to-rect mapping keeps working.
-        return out.flatMap { splitLongSentence(it) }
+        return out
     }
 
     /**
      * Groups sentences into audio requests. Every request counts against the (very small) free daily quota of the
-     * Gemini voice models, so for the Persian voice the chunks are longer than for Edge — but no longer ~1400
-     * characters: in chunks that long the generative voice measurably swapped words for their antonyms
-     * (حداقل read as حداکثر) and drifted in volume. ~700 characters keeps a page at roughly 5-6 requests
-     * while each request stays short enough to be read faithfully. The first chunk stays short so playback
-     * starts quickly.
+     * Gemini voice models, so for the Persian voice the chunks are about twice as long: a page needs 3-4 requests
+     * instead of 7-9. The first chunk stays short so playback starts quickly.
      */
     private fun buildChunks(sentences: List<String>, quotaSaving: Boolean = false, spelled: Boolean = false): List<Chunk> {
         val out = mutableListOf<Chunk>()
@@ -1691,8 +1665,8 @@ class ReadAloudController(
         while (i < sentences.size) {
             var text = sentences[i]
             val start = i
-            val targetLen = if (out.isEmpty()) (if (quotaSaving) 300 else 110) else (if (quotaSaving) 700 else 400)
-            val hardCap = if (out.isEmpty()) (if (quotaSaving) 480 else 220) else (if (quotaSaving) 900 else 520)
+            val targetLen = if (out.isEmpty()) (if (quotaSaving) 300 else 110) else (if (quotaSaving) 1400 else 400)
+            val hardCap = if (out.isEmpty()) (if (quotaSaving) 480 else 220) else (if (quotaSaving) 1700 else 520)
             while (i + 1 < sentences.size) {
                 val nextLen = sentences[i + 1].length
                 if (text.length >= targetLen && text.any { it.isLetter() }) break
@@ -1705,7 +1679,7 @@ class ReadAloudController(
             // Sentence timing follows what is really spoken (spelled-out acronyms and numbers take longer).
             val lens = IntArray(end - start + 1) {
                 val raw = sentences[start + it]
-                val said = if (spelled) try { PersianSpeech.prepare(raw) } catch (_: Throwable) { raw } else raw
+                val said = if (spelled) PersianSpeech.prepare(raw) else raw
                 said.length + 3 * said.count { ch -> ch.isDigit() }
             }
             out += Chunk(closed(text), start, end, lens)
