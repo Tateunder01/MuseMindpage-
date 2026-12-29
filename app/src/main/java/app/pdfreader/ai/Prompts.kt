@@ -110,12 +110,6 @@ object Prompts {
             E) REMOVE PAGE FURNITURE
             Running headers/footers, standalone page numbers, decorative dot leaders only.
 
-
-            F) PERSIAN VOWEL MARKS (اعراب) FOR READ-ALOUD
-            If the text is Persian, add vowel marks (َ ِ ُ ّ) ONLY to words whose pronunciation is ambiguous
-            without them in this context (e.g. دِبی، مَکش، حَدّاقل). Do NOT mark every word. Never change,
-            replace, add or drop a word to do this: the marked text must be the same words, only with marks.
-
             OUTPUT: same language, ONLY cleaned text. If nothing remains: $NO_TEXT
 
             TEXT:
@@ -134,8 +128,6 @@ object Prompts {
             publisher download/copyright notices, .indd timestamps.
             Keep: real body text, tables, equations, and informative figure/table captions.
             Keep original language (${srcName(s)}). Never rephrase or summarize.
-            If the text is Persian, add vowel marks (اعراب) only to words whose pronunciation is ambiguous
-            in context (e.g. دِبی، حَدّاقل); never change, add or drop a word to do this.
             If nothing readable remains, output: $NO_TEXT
             Output ONLY cleaned text.
 
@@ -207,9 +199,6 @@ object Prompts {
                 10. Translate all readable MAIN-BODY content that carries meaning. Do not summarize, omit body sentences, reorder content, or invent content. The only intentional omissions are figure captions and text embedded in diagrams/illustrations as specified above.
                 11. Return clean Markdown only: preserve **bold**, *italic*, lists, headings and table layout (keep the merged-cell markers < and ^ exactly as they are, translate only the text cells); do not wrap the entire answer in a code block.
 ${qualityRules(s)}
-                12. If the translation is Persian, add vowel marks (اعراب) ONLY to words whose pronunciation is
-                ambiguous without them in context (e.g. دِبی، مَکش، حَدّاقل، حَدّاکثر). Do not mark every word,
-                and never change a word's spelling to do this — same words, only vowel marks added.
                 Output ONLY the translation.
             """.trimIndent()
             AiTask.EXPLAIN ->
