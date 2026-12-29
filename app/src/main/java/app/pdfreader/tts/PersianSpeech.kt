@@ -346,3 +346,34 @@ object PersianSpeech {
         return sb.toString()
     }
 }
+
+/**
+ * AI diacritisation, speech-only. The cleanup/translation request that already runs for a page is asked to
+ * add vowel marks (اعراب) to ambiguous Persian words in context; no extra request is ever sent for this.
+ * The marked text is harvested into a per-sentence cache and the display text is stored stripped, so what
+ * the reader sees and highlights never changes. A marked sentence is only spoken when it is word-for-word
+ * the display sentence once the marks are removed — if the model swapped, dropped or added a word
+ * (حداقل/حداکثر), the marked version is rejected and the plain sentence + pronunciation dictionary is used.
+ */
+object PersianDiacritics {
+    // Fathatan..sukun, superscript alef, and the Quranic annotation marks.
+    private val marks = Regex("[\\u064B-\\u0652\\u0670\\u06D6-\\u06ED]")
+    private val nonWord = Regex("[^\\u0600-\\u06FFa-zA-Z0-9]+")
+
+    fun hasMarks(s: String): Boolean = marks.containsMatchIn(s)
+
+    fun strip(s: String): String = marks.replace(s, "")
+
+    /** Cache/comparison key: marks, punctuation, markdown and spacing differences do not matter. */
+    fun normalizeKey(s: String): String =
+        nonWord.replace(strip(s).replace('\u064A', '\u06CC').replace('\u0643', '\u06A9'), " ").trim().lowercase()
+
+    fun sameWords(input: String, output: String): Boolean {
+        val a = normalizeKey(input)
+        return a.isNotEmpty() && a == normalizeKey(output)
+    }
+
+    /** The marked output if it is exactly the input plus vowel marks, else null (caller speaks the input). */
+    fun validated(input: String, output: String): String? =
+        if (hasMarks(output) && sameWords(input, output)) output.trim() else null
+}
