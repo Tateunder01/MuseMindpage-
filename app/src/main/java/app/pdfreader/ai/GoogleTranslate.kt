@@ -103,7 +103,7 @@ object GoogleTranslateService {
                     val from = marker.range.last + 1
                     val to = if (localIndex + 1 < markers.size) markers[localIndex + 1].range.first else translated.length
                     output[indices[localIndex]] = restoreTechnicalSpans(
-                        translated.substring(from, to).trim(), prepared[indices[localIndex]].second
+                        translated.substring(from.coerceIn(0, translated.length), to.coerceIn(0, translated.length)).trim(), prepared[indices[localIndex]].second
                     )
                 }
             } else {
@@ -241,7 +241,7 @@ object GoogleTranslateService {
                 val sep = translated.lastIndexOf("ZXQSEP", next)
                 if (sep >= start) sep else next
             }
-            translated.substring(start, end).trim().removePrefix("ZXQSEP${index}QXZ").trim()
+            translated.substring(start.coerceIn(0, translated.length), end.coerceIn(0, translated.length)).trim().removePrefix("ZXQSEP${index}QXZ").trim()
         }
     }
 
