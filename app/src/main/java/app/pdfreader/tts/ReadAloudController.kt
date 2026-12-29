@@ -19,6 +19,7 @@ import app.pdfreader.ai.SettingsRepo
 import app.pdfreader.ai.TextQuality
 import app.pdfreader.ai.Wav
 import app.pdfreader.ai.plainForSpeech
+import app.pdfreader.ai.splitLongSentence
 import app.pdfreader.ai.sha256
 import app.pdfreader.core.pdf.PdfDocument
 import app.pdfreader.ui.TextPick
@@ -1651,13 +1652,19 @@ class ReadAloudController(
                 if (s.isNotEmpty()) out += s
             }
         }
-        return out
+        // Very long sentences are read in one breath and are where the voice swaps words (حداقل/حداکثر).
+        // Splitting them at commas gives breathing points and a finer highlight step at the same time;
+        // each piece is still a substring of the page, so sentence-to-rect mapping keeps working.
+        return out.flatMap { splitLongSentence(it) }
     }
 
     /**
      * Groups sentences into audio requests. Every request counts against the (very small) free daily quota of the
-     * Gemini voice models, so for the Persian voice the chunks are about twice as long: a page needs 3-4 requests
-     * instead of 7-9. The first chunk stays short so playback starts quickly.
+     * Gemini voice models, so for the Persian voice the chunks are longer than for Edge — but no longer ~1400
+     * characters: in chunks that long the generative voice measurably swapped words for their antonyms
+     * (حداقل read as حداکثر) and drifted in volume. ~700 characters keeps a page at roughly 5-6 requests
+     * while each request stays short enough to be read faithfully. The first chunk stays short so playback
+     * starts quickly.
      */
     private fun buildChunks(sentences: List<String>, quotaSaving: Boolean = false, spelled: Boolean = false): List<Chunk> {
         val out = mutableListOf<Chunk>()
@@ -1665,8 +1672,8 @@ class ReadAloudController(
         while (i < sentences.size) {
             var text = sentences[i]
             val start = i
-            val targetLen = if (out.isEmpty()) (if (quotaSaving) 300 else 110) else (if (quotaSaving) 1400 else 400)
-            val hardCap = if (out.isEmpty()) (if (quotaSaving) 480 else 220) else (if (quotaSaving) 1700 else 520)
+            val targetLen = if (out.isEmpty()) (if (quotaSaving) 300 else 110) else (if (quotaSaving) 700 else 400)
+            val hardCap = if (out.isEmpty()) (if (quotaSaving) 480 else 220) else (if (quotaSaving) 900 else 520)
             while (i + 1 < sentences.size) {
                 val nextLen = sentences[i + 1].length
                 if (text.length >= targetLen && text.any { it.isLetter() }) break
