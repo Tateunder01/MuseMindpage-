@@ -68,14 +68,11 @@ yourself on it.
 
 ## Download
 
-MindPage is not published yet. Planned channels:
+**[Download MindPage 0.1.105 from GitHub Releases](https://github.com/Tateunder01/MuseMindpage-/releases/tag/v0.1.105)**
+— the first public release.
 
 - **Myket** — coming soon
 - **Cafe Bazaar** — coming soon
-- **GitHub Releases** — signed APK/AAB will be attached here after the first
-  public release.
-
-Until then, you can build it from source (below).
 
 ## Getting started
 
@@ -88,7 +85,7 @@ Until then, you can build it from source (below).
 
 ## Build from source
 
-Requirements: JDK 17, Android SDK (compileSdk 34).
+Requirements: JDK 17, Android SDK (compileSdk 36).
 
 ```bash
 git clone https://github.com/Tateunder01/MuseMindpage-.git
@@ -97,7 +94,7 @@ cd MuseMindpage-
 ./gradlew assembleRelease bundleRelease   # release APK + AAB
 ```
 
-- `applicationId`: `app.pdfreader` · `minSdk 26` · `targetSdk 34`
+- `applicationId`: `app.mindpage` · `minSdk 26` · `targetSdk 36` (Android 16)
 - Release signing is read from environment variables — never commit a keystore:
   `KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
   In GitHub Actions these come from repository secrets
@@ -120,15 +117,13 @@ cd MuseMindpage-
 
 - AI features need your own API key and an internet connection; free-tier
   quotas apply (that's why multiple keys are supported).
-- `targetSdk 34` — an upgrade to API 36 is planned before any Google Play
-  submission.
 - Highlight timing during read-aloud is sentence-level for some languages.
 - OCR quality depends on scan quality.
 
 ## Roadmap
 
 - [ ] Publish on Myket and Cafe Bazaar
-- [ ] Target API 36
+- [x] Target API 36 (Android 16)
 - [ ] Web version (PWA) with the same study flow
 - [ ] More narration languages
 
@@ -150,8 +145,9 @@ what you tested, and never commit API keys, keystores or signing passwords.
 
 ## License
 
-License is **to be decided** — all rights reserved until a license file is
-added.
+**All rights reserved.** No open-source license is granted; the source is
+published for transparency, and using, copying or redistributing it requires
+the author's permission.
 
 ## Acknowledgements
 
