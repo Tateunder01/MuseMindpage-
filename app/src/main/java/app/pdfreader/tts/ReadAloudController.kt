@@ -563,7 +563,7 @@ class ReadAloudController(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    failFor(page, "خطای آماده‌سازی صفحه: " + (e.message ?: e.javaClass.simpleName))
+                    failFor(page, "آماده‌سازی این صفحه ممکن نشد. دوباره تلاش کنید.")
                     null
                 }
             }
@@ -587,8 +587,17 @@ class ReadAloudController(
         if (d == null) return null
         val s = settings.state.value
 
-        val ex = texts.extract(d, uri, page, s) { phase ->
-            if (page == _state.value.page) _state.update { it.copy(status = phase) }
+        val ex = try {
+            texts.extract(d, uri, page, s) { phase ->
+                if (page == _state.value.page) _state.update { it.copy(status = phase) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // A cleanup/OCR-stage failure must not kill reading: fall back to the raw speech layer.
+            val raw = try { textEngine.pageTextForSpeech(uri, page) } catch (_: Throwable) { null }
+            if (!raw.isNullOrBlank()) PT.Ok(raw, "pdf text", false)
+            else { failFor(page, "آماده‌سازی این صفحه ممکن نشد. دوباره تلاش کنید."); return null }
         }
         var text = when (ex) {
             is PT.Ok -> ex.text
@@ -668,7 +677,11 @@ class ReadAloudController(
         }
 
         val spoken = text.lines().filterNot { it.trimStart().startsWith("|") }.joinToString("\n")
-        val sentences = splitSentences(plainForSpeech(spoken))
+        val sentences = try {
+            splitSentences(plainForSpeech(spoken))
+        } catch (_: Throwable) {
+            plainForSpeech(spoken).lines().map { it.trim() }.filter { it.isNotEmpty() }
+        }
         var rects: List<List<NRect>>? = null
         var ranges: List<IntRange?>? = null
         val chars: PageChars? = null
@@ -1692,7 +1705,7 @@ class ReadAloudController(
             // Sentence timing follows what is really spoken (spelled-out acronyms and numbers take longer).
             val lens = IntArray(end - start + 1) {
                 val raw = sentences[start + it]
-                val said = if (spelled) PersianSpeech.prepare(raw) else raw
+                val said = if (spelled) try { PersianSpeech.prepare(raw) } catch (_: Throwable) { raw } else raw
                 said.length + 3 * said.count { ch -> ch.isDigit() }
             }
             out += Chunk(closed(text), start, end, lens)
