@@ -328,34 +328,14 @@ object Wav {
         // Slightly longer fades reduce click / "خش‌خش" at chunk boundaries
         val fadeIn = minOf(len / 3, rate * 20 / 1000).coerceAtLeast(1)
         val fadeOut = minOf(len / 3, rate * 22 / 1000).coerceAtLeast(1)
-        // Fixed clean pause after every clip: sentence gaps used to vary 0.4-1.0 s depending on how much
-        // silence each generated clip happened to carry; the trim above plus this constant tail makes the
-        // rhythm between chunks the same every time.
-        val tail = rate * 350 / 1000
+        val tail = rate * 70 / 1000
         val out = ShortArray(len + tail)
-
-        // Loudness-normalise the voiced part to one level: generated chunks differed by ~5 dB from each
-        // other, so sentences jumped in volume. Gain is clamped so a quiet or loud clip is only nudged,
-        // and the soft limiter below keeps the result under the digital ceiling.
-        var voicedSq = 0.0
-        var voicedCount = 0
-        for (i in from until to) {
-            val a = kotlin.math.abs(x[i])
-            if (a >= thr) {
-                voicedSq += x[i].toDouble() * x[i]
-                voicedCount++
-            }
-        }
-        val gain = if (voicedCount > rate / 10) {
-            val rms = kotlin.math.sqrt(voicedSq / voicedCount)
-            if (rms > 1.0) (5200.0 / rms).coerceIn(0.5, 2.0) else 1.0
-        } else 1.0
 
         // Soft peak limit (~ -1.5 dB) to avoid digital harshness / clipping grit
         val softPeak = 28000.0
         val pi = Math.PI
         for (i in 0 until len) {
-            var v = x[from + i].toDouble() * gain
+            var v = x[from + i].toDouble()
             if (i < fadeIn) {
                 val factor = 0.5 * (1.0 - Math.cos(pi * i / fadeIn))
                 v *= factor
@@ -369,8 +349,7 @@ object Wav {
                 val sign = if (v >= 0) 1.0 else -1.0
                 v = sign * (softPeak + (kotlin.math.abs(v) - softPeak) * 0.25)
             }
-            // Hard ceiling at -1 dBFS: no sample may touch full scale (clipping grit at chunk joins).
-            out[i] = v.toInt().coerceIn(-29204, 29204).toShort()
+            out[i] = v.toInt().coerceIn(-32768, 32767).toShort()
         }
         return toWav(out, rate)
     }
@@ -437,32 +416,9 @@ fun plainForSpeech(s: String): String = s.lines()
             .replace("|", " ")
     }.trim()
 
-/**
- * Splits one very long sentence at its commas/semicolons so the voice gets breathing points and each piece
- * stays short enough for the model to read faithfully (long chunks are where words get swapped for antonyms).
- */
-internal fun splitLongSentence(s: String, maxLen: Int = 240): List<String> {
-    if (s.length <= maxLen) return listOf(s)
-    val parts = s.split(Regex("""(?<=[،؛,;])\s+""")).map { it.trim() }.filter { it.isNotEmpty() }
-    if (parts.size < 2) return listOf(s)
-    val out = ArrayList<String>()
-    var cur = ""
-    for (p in parts) {
-        if (cur.isNotEmpty() && cur.length + p.length + 1 > maxLen) {
-            out += cur
-            cur = p
-        } else {
-            cur = if (cur.isEmpty()) p else "$cur $p"
-        }
-    }
-    if (cur.isNotEmpty()) out += cur
-    return if (out.size < 2) listOf(s) else out
-}
-
 /** Splits text into speakable chunks. The first one is short so playback starts quickly. */
 fun splitForSpeech(text: String, firstMax: Int = 350, max: Int = 1100): List<String> {
     val sentences = text.split(Regex("(?<=[.!?؟۔…])\\s+|\\n+")).map { it.trim() }.filter { it.isNotEmpty() }
-        .flatMap { splitLongSentence(it) }
     val out = mutableListOf<String>()
     val sb = StringBuilder()
     for (s in sentences) {
