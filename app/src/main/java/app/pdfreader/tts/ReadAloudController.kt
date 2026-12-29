@@ -744,7 +744,13 @@ class ReadAloudController(
         val geminiRouting = if (sentences.isEmpty()) null
             else HybridMediaRouter.decideTtsRouting(sentences.take(3).joinToString(" "), m, s)
         val geminiVoice = geminiRouting?.useGemini == true
-        return Plan(page, sentences, buildChunks(sentences, quotaSaving = geminiVoice, spelled = geminiRouting?.isPersian == true && s.persianVoiceStyle), rtl, rects, note, ranges, chars, labels)
+        // Speech-only vowel marks harvested from the cleanup/translation request that already ran for this
+        // page (no extra request). Display sentences and highlight mapping stay unmarked; a marked variant
+        // is used only when it is word-for-word the display sentence, otherwise the plain sentence is spoken.
+        val spokenSentences = if (geminiRouting?.isPersian == true) {
+            sentences.map { sent -> try { texts.diacritizedSentence(sent) } catch (_: Exception) { null } ?: sent }
+        } else sentences
+        return Plan(page, sentences, buildChunks(spokenSentences, quotaSaving = geminiVoice, spelled = geminiRouting?.isPersian == true && s.persianVoiceStyle), rtl, rects, note, ranges, chars, labels)
     }
 
     private fun buildEngineLabels(ocrModel: String?, translationModel: String?, sample: String, readMode: ReadMode, s: ReadingSettings): List<String> {

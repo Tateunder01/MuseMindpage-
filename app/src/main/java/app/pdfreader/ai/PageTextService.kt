@@ -12,6 +12,7 @@ import android.util.LruCache
 import app.pdfreader.core.pdf.PdfDocument
 import app.pdfreader.tts.PdfiumTextEngine
 import app.pdfreader.tts.NRect
+import app.pdfreader.tts.PersianDiacritics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -370,6 +371,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
                 if (out.isBlank()) return text to ""
                 // Reject pathological shrink
                 if (out.length < text.length / 4 && text.length > 200) return text to ""
+                out = harvestDiacritics(out)
                 if (s.stripHeaders) out = TextQuality.stripPageFurniture(out)
                 else out = TextQuality.localClean(out)
                 // Local geometry table promotion as a second pass on residual grids
@@ -488,7 +490,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
             val input = local
             when (val result = router.run(Capability.TEXT, Prompts.buildTypedTextCleanup(s, input), s.preferredModel)) {
                 is AiRouter.Outcome.Ok -> {
-                    val candidate = result.text.trim()
+                    val candidate = harvestDiacritics(result.text.trim())
                     val safe = candidate.isNotBlank() && candidate != Prompts.NO_TEXT &&
                         !(input.length > 300 && candidate.length < input.length / 3)
                     if (safe) {
@@ -769,6 +771,32 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
     suspend fun removedTextForPage(docUri: String, page: Int, s: ReadingSettings, structured: Boolean = false): String? {
         val key = extractKey(docUri, page, s, structured)
         return dao.cached("ocr_removed|$key")?.text
+    }
+
+
+    /**
+     * The AI cleanup/translation request that already ran was asked to vowel-mark ambiguous Persian words.
+     * Harvest those marks into a per-sentence speech cache and return the text stripped, so display and
+     * highlight text never carry marks. No extra request is sent for diacritics; when no AI stage ran for
+     * a page, read-aloud simply falls back to the pronunciation dictionary.
+     */
+    private suspend fun harvestDiacritics(text: String): String {
+        if (!PersianDiacritics.hasMarks(text)) return text
+        val segments = text.split(Regex("(?<=[.!?؟۔…])\\s+|\\n+"))
+            .flatMap { seg -> listOf(seg) + seg.split(Regex("[،؛]\\s*")) }
+            .map { it.trim() }.filter { it.length >= 8 && PersianDiacritics.hasMarks(it) }
+        for (seg in segments) {
+            val key = "diac1|" + sha256(PersianDiacritics.normalizeKey(seg))
+            dao.upsertCache(CacheEntity(key, seg, "diacritics", System.currentTimeMillis()))
+        }
+        return PersianDiacritics.strip(text)
+    }
+
+    /** Marked variant of a display sentence from an earlier cleanup/translation, word-validated. */
+    suspend fun diacritizedSentence(sentence: String): String? {
+        val key = "diac1|" + sha256(PersianDiacritics.normalizeKey(sentence))
+        val marked = dao.cached(key)?.text ?: return null
+        return PersianDiacritics.validated(sentence, marked)
     }
 
     suspend fun cachedText(key: String): String? = dao.cached(key)?.text
@@ -1087,7 +1115,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
         }
 
         // Formula-only blocks are protected byte-for-byte; surrounding prose is translated.
-        val finalText = translated.joinToString("\n\n")
+        val finalText = harvestDiacritics(translated.joinToString("\n\n"))
         val label = engines.joinToString(" + ").ifBlank { "Protected content" }
         val now = System.currentTimeMillis()
         blocks.forEachIndexed { index, block ->
@@ -1151,7 +1179,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
             val req = Prompts.buildText(AiTask.TRANSLATE, s.copy(translateMainTextOnly = false), text)
             return when (val o = router.run(Capability.TEXT, req, s.preferredModel, onModelActive, onPartial)) {
                 is AiRouter.Outcome.Ok -> {
-                    val translated = PersianPolish.polishIfPersian(normalizeTechnicalNotation(o.text), s.targetLanguage)
+                    val translated = PersianPolish.polishIfPersian(normalizeTechnicalNotation(harvestDiacritics(o.text)), s.targetLanguage)
                     val now = System.currentTimeMillis()
                     dao.upsertCache(CacheEntity(pageKey, translated, o.model, now))
                     dao.upsertCache(CacheEntity(cKey, translated, o.model, now))
