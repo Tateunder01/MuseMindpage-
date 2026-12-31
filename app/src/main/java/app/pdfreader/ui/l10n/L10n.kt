@@ -307,6 +307,6 @@ val LocalAppLanguage = compositionLocalOf { "fa" }
 val LocalStrings = compositionLocalOf { AppStrings.get("fa") }
 
 /** The app language, for messages built outside the screens. */
-@Volatile private var appFa = true
+@Volatile var appFa = true
 
 fun tr(fa: String, en: String): String = if (appFa) fa else en
