@@ -10,6 +10,15 @@ object Prompts {
             if (h.isBlank()) "" else "\nNote: $h"
         }
 
+    /**
+     * Harakat ride in the SAME cleanup/translation request (no extra AI call): only ambiguous Persian
+     * words are marked, from their meaning here. The app harvests the marks for speech and strips
+     * them from the displayed text; a version whose words differ from the display text is rejected.
+     */
+    private fun harakatRule(s: ReadingSettings): String =
+        if (!s.aiTypedTextCleanup) ""
+        else "\nHARAKAT (only in Persian text): add Persian vowel marks (اعراب: َ ِ ُ ّ) ONLY to words whose pronunciation is ambiguous for a speech engine, chosen from their meaning in this sentence: words such as حداقل/حداکثر and دبی, names of people and places, ezafe, and technical terms. Do not mark every word. Never add, remove, reorder or rewrite any word or punctuation for this; marks only."
+
     private fun srcName(s: ReadingSettings) =
         if (s.sourceLanguage == "auto") "auto-detect source language"
         else Languages.byCode(s.sourceLanguage).english
@@ -110,7 +119,7 @@ object Prompts {
             E) REMOVE PAGE FURNITURE
             Running headers/footers, standalone page numbers, decorative dot leaders only.
 
-            OUTPUT: same language, ONLY cleaned text. If nothing remains: $NO_TEXT
+            OUTPUT: same language, ONLY cleaned text. If nothing remains: $NO_TEXT${harakatRule(s)}
 
             TEXT:
             $text
@@ -198,7 +207,7 @@ object Prompts {
                 9. Before finalizing, check the translation against the input in order: every main-body paragraph, heading, bullet, numbered item, equation, and table row must have a corresponding translated element. Do not translate figure captions or text embedded in diagrams/illustrations. Do not add explanations about omitted material.
                 10. Translate all readable MAIN-BODY content that carries meaning. Do not summarize, omit body sentences, reorder content, or invent content. The only intentional omissions are figure captions and text embedded in diagrams/illustrations as specified above.
                 11. Return clean Markdown only: preserve **bold**, *italic*, lists, headings and table layout (keep the merged-cell markers < and ^ exactly as they are, translate only the text cells); do not wrap the entire answer in a code block.
-${qualityRules(s)}
+${qualityRules(s)}${harakatRule(s)}
                 Output ONLY the translation.
             """.trimIndent()
             AiTask.EXPLAIN ->
@@ -222,7 +231,7 @@ ${qualityRules(s)}
             "Keep clear standalone section and subsection headings on their own line and format them in Markdown bold (**heading**); keep a blank line before the following paragraph. Preserve any existing bold/italic emphasis. " +
             "Preserve numbers, units, formulas, acronyms. " +
             (if (s.targetLanguage == "fa") "Write fluent, natural, idiomatic Iranian Persian (not word-for-word), with consistent technical terms, half-space (ZWNJ) in words like می‌شود and کتاب‌ها, Persian punctuation (، ؛ ؟), and keep Latin acronyms and tags unchanged. " else "") +
-            "Output ONLY the numbered blocks, nothing else before or after.${hint(s)}\n\nSEGMENTS:\n$body"
+            "Output ONLY the numbered blocks, nothing else before or after.${harakatRule(s)}${hint(s)}\n\nSEGMENTS:\n$body"
         return AiRequest(prompt = prompt, task = AiTask.TRANSLATE)
     }
 
