@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -791,22 +792,20 @@ class ReadAloudController(
         bgJob?.cancel()
         if (settings.state.value.ttsEngine == "system") return
         bgJob = scope.launch {
-            val sample = pl.chunks.getOrNull(chunkIndex)?.text.orEmpty()
-            val geminiVoiced = HybridMediaRouter.decideTtsRouting(sample, mode, settings.state.value).useGemini
-            // Keep a longer queue ready (chunks are still generated one after another, never in parallel):
-            // a slow request then no longer causes an audible gap.
-            val targetAhead = if (geminiVoiced) 40_000L else 30_000L
-            val maxPrepare = 3
-            var ci = chunkIndex + 1
-            var prepared = 0
-            while (isActive && _state.value.playing && ci < pl.chunks.size && prepared < maxPrepare) {
-                if (aheadMs() >= targetAhead) break
-                val nextChunk = pl.chunks[ci]
-                if (nextChunk.file == null) {
-                    if (!ensureWithRetry(nextChunk)) break
-                    prepared++
+            // The next parts are generated at the same time, roughly one per free key, so playback does
+            // not wait between them. At most three are prepared ahead: more would be wasted quota if the
+            // user stops or jumps. Two run at once even with one key, as before three were queued.
+            val width = if (app.pdfreader.ai.MyVoice.enabled(ctx)) 2 else router.parallelism().coerceIn(2, 3)
+            val todo = pl.chunks.drop(chunkIndex + 1).filter { it.file == null }.take(3)
+            val gate = kotlinx.coroutines.sync.Semaphore(width)
+            kotlinx.coroutines.coroutineScope {
+                todo.forEach { next ->
+                    launch {
+                        gate.withPermit {
+                            if (isActive && _state.value.active) ensureWithRetry(next)
+                        }
+                    }
                 }
-                ci++
             }
             withContext(Dispatchers.Main) {
                 maybePreload()
@@ -941,7 +940,8 @@ class ReadAloudController(
             f.exists() && f.length() > 44 -> f
             legacy != null -> withContext(Dispatchers.IO) { upgradeLegacy(legacy, f) }
             else -> {
-                val job = inflight.getOrPut(key) {
+                // Parallel prefetch can ask for the same chunk twice; only one request may go out.
+                val job = synchronized(inflight) { inflight.getOrPut(key) {
                     scope.async(Dispatchers.IO) {
                         try {
                             if (!_state.value.active || gen != generation) null
@@ -949,7 +949,7 @@ class ReadAloudController(
                         } finally {
                             inflight.remove(key)
                         }
-                    }
+                    } }
                 }
                 val result = job.await()
                 if (gen != generation || !_state.value.active) null else result
@@ -1219,6 +1219,7 @@ class ReadAloudController(
                         else st(fa = "در حال تولید صدا (Edge)…", en = "Generating audio (Edge)…")
                     _state.update { it.copy(status = msg, error = null) }
                 }
+                if (chunk.file == null) startPrefetch(pl) // the following parts are asked for together with this one
                 val f = ensureChunk(chunk)
                 if (gen != generation || !_state.value.active) return@launch
                 if (f == null) {

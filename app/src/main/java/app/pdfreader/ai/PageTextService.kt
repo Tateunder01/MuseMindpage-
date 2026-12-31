@@ -2737,37 +2737,60 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
         val custom = if (s.profile == ReadingProfile.CUSTOM) s.customInstruction else ""
         val bodies = mutableListOf<String>()
         var usedModel = ""
-        for ((i, g) in groups.withIndex()) {
-            val pStart = g.first().first + 1
-            val pEnd = g.last().first + 1
-            onProgress(tr("جزوهٔ بخش ${i + 1} از ${groups.size} (صفحات $pStart تا $pEnd)…", "Handout part ${i + 1} of ${groups.size} (pages $pStart to $pEnd)…"))
-            val groupText = g.joinToString("\n\n") { it.second }
-            val groupKey = sha256(
-                "v6|hgroup|${s.handoutLanguage}|${s.targetLanguage}|${s.handoutDetail}|${s.profile.name}|$custom|" +
-                    "$i/${groups.size}|${from}-${to}|${sha256(groupText)}"
-            )
-            val cachedGroup = if (force) null else dao.cached(groupKey)
-            if (cachedGroup != null && cachedGroup.text.isNotBlank()) {
-                bodies.add(cachedGroup.text)
-                if (cachedGroup.model.isNotBlank()) usedModel = cachedGroup.model
-                onPartial?.invoke(bodies.joinToString("\n\n"))
-                continue
-            }
-            val soFar = bodies.joinToString("\n\n")
-            val stream: ((String) -> Unit)? = onPartial?.let { cb ->
-                val f: (String) -> Unit = { p -> cb(if (soFar.isEmpty()) p else soFar + "\n\n" + p) }
-                f
-            }
-            val req = Prompts.buildHandoutChunk(s, from, to, g.first().first, g.last().first, groupText, i, groups.size)
-            when (val o = runPatient(req, s.preferredModel, stream, onProgress)) {
-                is AiRouter.Outcome.Ok -> {
-                    bodies.add(o.text.trim())
-                    usedModel = o.model
-                    dao.upsertCache(CacheEntity(groupKey, o.text.trim(), o.model, System.currentTimeMillis()))
-                }
-                is AiRouter.Outcome.Failed -> return PT.Fail(describe(o))
-            }
+        // The parts are written at the same time, roughly one per free key, and joined in page order.
+        // With one key this stays sequential, exactly as before.
+        val width = router.parallelism()
+        val parts = arrayOfNulls<String>(groups.size)
+        val failed = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val slotsFree = Semaphore(width)
+        fun finished(i: Int, text: String) = synchronized(parts) {
+            parts[i] = text
+            val prefix = parts.takeWhile { it != null }
+            // A later part finishing first must not blank what is already shown.
+            if (prefix.isNotEmpty()) onPartial?.invoke(prefix.joinToString("\n\n"))
+            Unit
         }
+        coroutineScope {
+            groups.mapIndexed { i, g ->
+                async {
+                    slotsFree.withPermit {
+                        if (failed.get() != null) return@withPermit
+                        val pStart = g.first().first + 1
+                        val pEnd = g.last().first + 1
+                        onProgress(tr("جزوهٔ بخش ${i + 1} از ${groups.size} (صفحات $pStart تا $pEnd)…", "Handout part ${i + 1} of ${groups.size} (pages $pStart to $pEnd)…"))
+                        val groupText = g.joinToString("\n\n") { it.second }
+                        val groupKey = sha256(
+                            "v6|hgroup|${s.handoutLanguage}|${s.targetLanguage}|${s.handoutDetail}|${s.profile.name}|$custom|" +
+                                "$i/${groups.size}|${from}-${to}|${sha256(groupText)}"
+                        )
+                        val cachedGroup = if (force) null else dao.cached(groupKey)
+                        if (cachedGroup != null && cachedGroup.text.isNotBlank()) {
+                            if (cachedGroup.model.isNotBlank()) usedModel = cachedGroup.model
+                            finished(i, cachedGroup.text)
+                            return@withPermit
+                        }
+                        // While parts run in parallel only the first is shown as it is written; the rest
+                        // appear in page order when done. Sequentially (one key) every part streams, as before.
+                        val prefix = synchronized(parts) { parts.takeWhile { it != null }.joinToString("\n\n") }
+                        val stream: ((String) -> Unit)? = if (width > 1 && i > 0) null else onPartial?.let { cb ->
+                            val fn: (String) -> Unit = { p -> cb(if (prefix.isEmpty()) p else prefix + "\n\n" + p) }
+                            fn
+                        }
+                        val req = Prompts.buildHandoutChunk(s, from, to, g.first().first, g.last().first, groupText, i, groups.size)
+                        when (val o = runPatient(req, s.preferredModel, stream, onProgress)) {
+                            is AiRouter.Outcome.Ok -> {
+                                usedModel = o.model
+                                finished(i, o.text.trim())
+                                dao.upsertCache(CacheEntity(groupKey, o.text.trim(), o.model, System.currentTimeMillis()))
+                            }
+                            is AiRouter.Outcome.Failed -> failed.compareAndSet(null, describe(o))
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        failed.get()?.let { return PT.Fail(it) }
+        parts.forEach { it?.let(bodies::add) }
 
         val bodyText = app.pdfreader.data.MarkdownTables.mergeSplitTables(bodies.joinToString("\n\n"))
         onProgress(tr("در حال ساخت چکیده، اصطلاحات و سؤالات مرور…", "Writing the abstract, key terms and review questions…"))
@@ -2845,7 +2868,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
         val pending = slots.filter { it.extracted != null }
         if (pending.isNotEmpty()) {
             var done = 0
-            val gate = Semaphore(3)
+            val gate = Semaphore(router.parallelism().coerceAtLeast(3))
             val failure = java.util.concurrent.atomic.AtomicReference<String?>(null)
             onProgress(tr("در حال ترجمهٔ ${pending.size} صفحه…", "Translating ${pending.size} pages…"))
             coroutineScope {
