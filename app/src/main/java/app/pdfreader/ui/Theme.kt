@@ -94,6 +94,7 @@ fun ReaderTheme(
     val direction = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val strings = AppStrings.get(appLanguage)
 
+    app.pdfreader.ui.l10n.appFa = strings.isFa
     CompositionLocalProvider(
         LocalLayoutDirection provides direction,
         LocalAppLanguage provides appLanguage,
