@@ -70,8 +70,12 @@ class AiRouter(
     }
 
     private val stateLock = Mutex()
-    // Bound aggregate pressure across pages and features; pace starts to avoid burst RPM spikes.
-    private val requestSlots = Semaphore(2)
+    // Several attempts may run at once (one per usable key, see parallelism()); the old limit of 2 with a
+    // 1.2 s gap between starts made multi-key users wait as if they had one key.
+    private val MAX_PARALLEL = 8
+    /** Halved when the service says "too fast", and raised again step by step while requests succeed. */
+    @Volatile private var pace = MAX_PARALLEL
+    private val requestSlots = Semaphore(MAX_PARALLEL)
     private val requestPaceLock = Mutex()
     @Volatile private var lastRequestStartedAt = 0L
     private val pairCooldown = ConcurrentHashMap<String, Long>()
@@ -98,6 +102,15 @@ class AiRouter(
     private val keyRotate = ConcurrentHashMap<String, Int>()
     /** Monotonic skip generation: requestSkip increments; each runWith captures its start gen. */
     private val skipGeneration = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** How many requests are worth sending at once: roughly one for every key that can be used now. */
+    suspend fun parallelism(): Int {
+        val now = System.currentTimeMillis()
+        val keys = dao.providers().filter { it.enabled }.flatMap { dao.keysFor(it.id) }.count {
+            it.status != KeyStatus.INVALID.name && it.status != KeyStatus.DISABLED.name && it.cooldownUntil <= now
+        }
+        return keys.coerceIn(1, pace)
+    }
 
     fun requestSkipCurrentModel() {
         skipGeneration.incrementAndGet()
@@ -176,11 +189,8 @@ class AiRouter(
 
             // Rotate starting index so consecutive requests prefer different healthy keys.
             val allForProvider = dao.keysFor(p.id)
-            val startIdx = if (allForProvider.isEmpty()) 0 else {
-                val n = keyRotate.getOrDefault(p.id, 0)
-                keyRotate[p.id] = n + 1
-                n % allForProvider.size
-            }
+            // merge is atomic, so requests that start together take different keys.
+            val startIdx = if (allForProvider.isEmpty()) 0 else (keyRotate.merge(p.id, 1) { old, one -> old + one }!! - 1) % allForProvider.size
             val rotatedKeys = if (allForProvider.isEmpty()) emptyList()
             else allForProvider.drop(startIdx) + allForProvider.take(startIdx)
 
@@ -229,7 +239,7 @@ class AiRouter(
                         val attemptStart = System.currentTimeMillis()
                         val res: AiResult = requestSlots.withPermit {
                             requestPaceLock.withLock {
-                                val waitMs = (1_200L - (System.currentTimeMillis() - lastRequestStartedAt)).coerceAtLeast(0L)
+                                val waitMs = (150L - (System.currentTimeMillis() - lastRequestStartedAt)).coerceAtLeast(0L)
                                 if (waitMs > 0) delay(waitMs)
                                 lastRequestStartedAt = System.currentTimeMillis()
                             }
@@ -237,6 +247,9 @@ class AiRouter(
                                 call(impl, p.baseUrl, m.modelName, secret)
                             } ?: AiResult.Fail(FailKind.TIMEOUT, "عدم پاسخ در زمان مقرر")
                         }
+
+                        if (res is AiResult.Ok) pace = (pace + 1).coerceAtMost(MAX_PARALLEL)
+                        else if (res is AiResult.Fail && res.kind == FailKind.RATE_LIMIT) pace = (pace / 2).coerceAtLeast(1)
 
                         val totalMs = System.currentTimeMillis() - attemptStart
                         val outcomeStr = if (res is AiResult.Ok) "OK" else (res as AiResult.Fail).kind.name
