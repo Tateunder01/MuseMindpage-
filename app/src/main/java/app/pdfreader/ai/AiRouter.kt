@@ -73,8 +73,11 @@ class AiRouter(
     // Several attempts may run at once (one per usable key, see parallelism()); the old limit of 2 with a
     // 1.2 s gap between starts made multi-key users wait as if they had one key.
     private val MAX_PARALLEL = 8
-    /** Halved when the service says "too fast", and raised again step by step while requests succeed. */
+    /** Halved when the service says "too fast", and raised again one step at a time while requests succeed. */
     @Volatile private var pace = MAX_PARALLEL
+    @Volatile private var paceChangedAt = 0L
+    /** Requests actually running now; admission waits while this is at the current pace. */
+    private val inFlight = java.util.concurrent.atomic.AtomicInteger(0)
     private val requestSlots = Semaphore(MAX_PARALLEL)
     private val requestPaceLock = Mutex()
     @Volatile private var lastRequestStartedAt = 0L
@@ -238,18 +241,40 @@ class AiRouter(
 
                         val attemptStart = System.currentTimeMillis()
                         val res: AiResult = requestSlots.withPermit {
-                            requestPaceLock.withLock {
-                                val waitMs = (150L - (System.currentTimeMillis() - lastRequestStartedAt)).coerceAtLeast(0L)
-                                if (waitMs > 0) delay(waitMs)
-                                lastRequestStartedAt = System.currentTimeMillis()
+                            // The pace is enforced here, not only when a caller asks parallelism():
+                            // after a 429 halves it, requests already queued for this operation must
+                            // also slow down instead of starting at the old width.
+                            while (true) {
+                                val running = inFlight.get()
+                                if (running < pace && inFlight.compareAndSet(running, running + 1)) break
+                                delay(200L)
                             }
-                            withTimeoutOrNull(perCallMs) {
-                                call(impl, p.baseUrl, m.modelName, secret)
-                            } ?: AiResult.Fail(FailKind.TIMEOUT, "عدم پاسخ در زمان مقرر")
+                            try {
+                                requestPaceLock.withLock {
+                                    val waitMs = (150L - (System.currentTimeMillis() - lastRequestStartedAt)).coerceAtLeast(0L)
+                                    if (waitMs > 0) delay(waitMs)
+                                    lastRequestStartedAt = System.currentTimeMillis()
+                                }
+                                withTimeoutOrNull(perCallMs) {
+                                    call(impl, p.baseUrl, m.modelName, secret)
+                                } ?: AiResult.Fail(FailKind.TIMEOUT, "عدم پاسخ در زمان مقرر")
+                            } finally {
+                                inFlight.decrementAndGet()
+                            }
                         }
 
-                        if (res is AiResult.Ok) pace = (pace + 1).coerceAtMost(MAX_PARALLEL)
-                        else if (res is AiResult.Fail && res.kind == FailKind.RATE_LIMIT) pace = (pace / 2).coerceAtLeast(1)
+                        if (res is AiResult.Ok) {
+                            // Recover slowly: at most one step per 30 s, so a few successes in the
+                            // same wave do not undo the halving and invite the next 429.
+                            val nowMs2 = System.currentTimeMillis()
+                            if (pace < MAX_PARALLEL && nowMs2 - paceChangedAt >= 30_000L) {
+                                pace += 1
+                                paceChangedAt = nowMs2
+                            }
+                        } else if (res is AiResult.Fail && res.kind == FailKind.RATE_LIMIT) {
+                            pace = (pace / 2).coerceAtLeast(1)
+                            paceChangedAt = System.currentTimeMillis()
+                        }
 
                         val totalMs = System.currentTimeMillis() - attemptStart
                         val outcomeStr = if (res is AiResult.Ok) "OK" else (res as AiResult.Fail).kind.name
