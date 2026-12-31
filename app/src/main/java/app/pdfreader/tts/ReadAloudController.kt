@@ -743,7 +743,10 @@ class ReadAloudController(
         val geminiRouting = if (sentences.isEmpty()) null
             else HybridMediaRouter.decideTtsRouting(sentences.take(3).joinToString(" "), m, s)
         val geminiVoice = geminiRouting?.useGemini == true
-        return Plan(page, sentences, buildChunks(sentences, quotaSaving = geminiVoice, spelled = geminiRouting?.isPersian == true && s.persianVoiceStyle), rtl, rects, note, ranges, chars, labels)
+        // Harakat harvested from the AI cleanup/translation request ride in the spoken text only;
+        // sentences (display/highlight) stay bare. A stored version whose words differ is rejected.
+        val speechSentences = if (s.aiTypedTextCleanup) sentences.map { texts.speechVersion(it) ?: it } else sentences
+        return Plan(page, sentences, buildChunks(sentences, speechSentences, quotaSaving = geminiVoice, spelled = geminiRouting?.isPersian == true && s.persianVoiceStyle), rtl, rects, note, ranges, chars, labels)
     }
 
     private fun buildEngineLabels(ocrModel: String?, translationModel: String?, sample: String, readMode: ReadMode, s: ReadingSettings): List<String> {
@@ -927,7 +930,7 @@ class ReadAloudController(
         val routing = HybridMediaRouter.decideTtsRouting(c.text, mode, st)
         val voice = if (routing.useGemini) st.voice.ifBlank { "Kore" } else resolveEdgeVoice(c.text)
         val engineTag = if (routing.useGemini) "gemini_tts" else "edge_tts"
-        val key = sha256("tts|v7|$engineTag|$voice|${if (routing.isPersian) st.persianVoiceStyle else false}${if (routing.isPersian && st.persianVoiceStyle) "|d1" else ""}|${c.text}")
+        val key = sha256("tts|v7|$engineTag|$voice|${if (routing.isPersian) st.persianVoiceStyle else false}${if (routing.isPersian && st.persianVoiceStyle) "|d1" else ""}|${c.text}|${app.pdfreader.ai.MyVoice.active(ctx)}")
         // Gemini clips are stored as ".s.wav" (end-of-clip noise burst and hiss removed by the current detector). Earlier
         // versions kept them as ".q.wav" / ".p.wav" / ".wav"; those are cleaned once from disk instead of calling the API again.
         val f = File(ttsDir, if (routing.useGemini) "$key.v.wav" else "$key.p.wav")
@@ -1098,6 +1101,19 @@ class ReadAloudController(
         val s = settings.state.value
         val routing = HybridMediaRouter.decideTtsRouting(text, mode, s)
         lastSynthQuota = false
+
+        // The user's own voice replaces the others; a failure is shown rather than read in a different voice.
+        if (app.pdfreader.ai.MyVoice.enabled(ctx)) {
+            val spoken = if (routing.isPersian && s.persianVoiceStyle) PersianSpeech.prepare(text) else text
+            return try {
+                app.pdfreader.ai.MyVoice.speak(ctx, spoken).also { lastSynthError = "" }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastSynthError = "صدای من: " + (e.message ?: e.javaClass.simpleName)
+                null
+            }
+        }
 
         if (routing.useGemini) {
             // Same voice id sounds slightly different on every TTS model. Unless the user fixed a model in the
@@ -1659,11 +1675,11 @@ class ReadAloudController(
      * Gemini voice models, so for the Persian voice the chunks are about twice as long: a page needs 3-4 requests
      * instead of 7-9. The first chunk stays short so playback starts quickly.
      */
-    private fun buildChunks(sentences: List<String>, quotaSaving: Boolean = false, spelled: Boolean = false): List<Chunk> {
+    private fun buildChunks(sentences: List<String>, speech: List<String> = sentences, quotaSaving: Boolean = false, spelled: Boolean = false): List<Chunk> {
         val out = mutableListOf<Chunk>()
         var i = 0
         while (i < sentences.size) {
-            var text = sentences[i]
+            var text = speech.getOrElse(i) { sentences[i] }
             val start = i
             val targetLen = if (out.isEmpty()) (if (quotaSaving) 300 else 110) else (if (quotaSaving) 1400 else 400)
             val hardCap = if (out.isEmpty()) (if (quotaSaving) 480 else 220) else (if (quotaSaving) 1700 else 520)
@@ -1673,12 +1689,12 @@ class ReadAloudController(
                 if (text.length >= 80 && text.length + nextLen > hardCap) break
                 i++
                 // A heading or paragraph without end punctuation gets a full stop for the voice, so it ends cleanly.
-                text = "${closed(text)} ${sentences[i]}"
+                text = "${closed(text)} ${speech.getOrElse(i) { sentences[i] }}"
             }
             val end = i
             // Sentence timing follows what is really spoken (spelled-out acronyms and numbers take longer).
             val lens = IntArray(end - start + 1) {
-                val raw = sentences[start + it]
+                val raw = speech.getOrElse(start + it) { sentences[start + it] }
                 val said = if (spelled) PersianSpeech.prepare(raw) else raw
                 said.length + 3 * said.count { ch -> ch.isDigit() }
             }

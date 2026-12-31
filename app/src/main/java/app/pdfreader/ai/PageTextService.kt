@@ -44,12 +44,12 @@ class PageTextService(
 
 private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured: Boolean = false) = sha256(
         "v25|$docUri${app.pdfreader.data.DocPurge.tag(docUri)}|$page|${s.sourceLanguage}|${s.ocrEngine}|${s.aiLocalCorrection}|${s.ocrQualityThreshold}|${s.stripHeaders}|${s.aiTypedTextCleanup}|${s.localPageCleanup}" +
-            (if (structured) "|structfx1" else "")
+            (if (structured) "|structfx1" else "") + (if (s.aiTypedTextCleanup) "|harakat1" else "")
     )
 
     private fun finalKey(task: AiTask, docUri: String, page: Int, s: ReadingSettings) = sha256(
         "v23${if (task == AiTask.TRANSLATE) "f1" else ""}|$docUri${app.pdfreader.data.DocPurge.tag(docUri)}|$page|${task.name}|${if (task == AiTask.TRANSLATE) s.translationEngine else "ai"}|${s.sourceLanguage}|${s.targetLanguage}|${s.profile.name}|${s.aiTypedTextCleanup}|${s.localPageCleanup}|" +
-            (if (s.profile == ReadingProfile.CUSTOM) s.customInstruction else "")
+            (if (s.profile == ReadingProfile.CUSTOM) s.customInstruction else "") + (if (s.aiTypedTextCleanup) "|harakat1" else "")
     )
 
     private fun contentKey(task: AiTask, s: ReadingSettings, text: String): String = sha256(
@@ -365,7 +365,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
         onPhase(if (fa) "آماده‌سازی متن با AI (پاکسازی + جدول)…" else "AI text prep (cleanup + tables)…")
         return when (val o = router.run(Capability.TEXT, Prompts.buildOcrRepair(s, work.take(30000)), s.preferredModel)) {
             is AiRouter.Outcome.Ok -> {
-                var out = o.text.trim()
+                var out = harvestHarakat(o.text.trim())
                 if (out.contains(Prompts.NO_TEXT) && out.length < 32) return text to ""
                 if (out.isBlank()) return text to ""
                 // Reject pathological shrink
@@ -488,7 +488,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
             val input = local
             when (val result = router.run(Capability.TEXT, Prompts.buildTypedTextCleanup(s, input), s.preferredModel)) {
                 is AiRouter.Outcome.Ok -> {
-                    val candidate = result.text.trim()
+                    val candidate = harvestHarakat(result.text.trim())
                     val safe = candidate.isNotBlank() && candidate != Prompts.NO_TEXT &&
                         !(input.length > 300 && candidate.length < input.length / 3)
                     if (safe) {
@@ -777,6 +777,33 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
     suspend fun saveText(key: String, text: String) =
         dao.upsertCache(CacheEntity(key, text, "", System.currentTimeMillis()))
 
+    // ---- Harakat harvested from the existing AI cleanup/translation request (no extra request) ----
+    private fun stripHarakat(t: String) = t.filterNot { it in '\u064B'..'\u065F' || it == '\u0670' }
+    private fun harakatNorm(t: String) = stripHarakat(t).replace(Regex("[*#>`]"), "")
+        .replace(Regex("\\s+"), " ").trim()
+    private fun harakatKey(sentence: String) = "harakat1|" + sha256(harakatNorm(sentence))
+
+    /** Stores the marked sentences of an AI output for speech; returns the text with marks stripped for display. */
+    suspend fun harvestHarakat(text: String): String {
+        if (text.none { it in '\u064B'..'\u065F' || it == '\u0670' }) return text
+        val now = System.currentTimeMillis()
+        for (line in text.lines()) {
+            for (piece in line.split(Regex("(?<=[.!?؟۔…])\\s+"))) {
+                val s = piece.trim()
+                if (s.length >= 4 && s.any { it in '\u064B'..'\u065F' || it == '\u0670' }) {
+                    runCatching { dao.upsertCache(CacheEntity(harakatKey(s), s, "harakat", now)) }
+                }
+            }
+        }
+        return stripHarakat(text)
+    }
+
+    /** The marked version of [sentence] for speech, or null if none / its words differ from the display sentence. */
+    suspend fun speechVersion(sentence: String): String? {
+        val marked = runCatching { dao.cached(harakatKey(sentence))?.text }.getOrNull() ?: return null
+        return if (harakatNorm(marked) == harakatNorm(sentence)) marked else null
+    }
+
     /**
      * Persist a translation produced by the read-aloud path under the same keys
      * that the plain "ترجمه" button uses, so the two features share one cache and
@@ -837,7 +864,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
                     is AiRouter.Outcome.Ok -> {
                         usedEngines += outcome.model.ifBlank { "Gemini AI" }
                         val parsed = parseSegments(outcome.text, aiIndexes.size)
-                        if (parsed != null) aiIndexes.forEachIndexed { i, idx -> translated[idx] = parsed[i] }
+                        if (parsed != null) aiIndexes.forEachIndexed { i, idx -> translated[idx] = harvestHarakat(parsed[i]) }
                         else return SegmentResult(null, (if (uiFa(s)) "پاسخ ترجمه‌ی هوش مصنوعی قابل خواندن نبود؛ دوباره تلاش کنید." else "The AI translation could not be read; try again."))
                     }
                     is AiRouter.Outcome.Failed -> return SegmentResult(null, describe(outcome))
@@ -855,8 +882,9 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
             is AiRouter.Outcome.Ok -> {
                 val items = parseSegments(o.text, segments.size)
                 if (items != null) {
-                    dao.upsertCache(CacheEntity(key, o.text, o.model, System.currentTimeMillis()))
-                    return SegmentResult(items.map { PersianPolish.polishIfPersian(it, s.targetLanguage) }, null, o.model.ifBlank { "Gemini AI" })
+                    val clean = items.map { harvestHarakat(it) }
+                    dao.upsertCache(CacheEntity(key, clean.mapIndexed { i, item -> "[[${i + 1}]] $item" }.joinToString("\n\n"), o.model, System.currentTimeMillis()))
+                    return SegmentResult(clean.map { PersianPolish.polishIfPersian(it, s.targetLanguage) }, null, o.model.ifBlank { "Gemini AI" })
                 }
                 return SegmentResult(null, (if (uiFa(s)) "پاسخ ترجمه‌ی هوش مصنوعی قابل خواندن نبود؛ دوباره تلاش کنید." else "The AI translation could not be read; try again."))
             }
@@ -1077,7 +1105,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
                 is AiRouter.Outcome.Ok -> {
                     val parsed = parseSegments(aiResult.text, payloads.size) ?: return PT.Fail((if (uiFa(s)) "پاسخ ترجمه‌ی هوش مصنوعی قابل خواندن نبود؛ دوباره تلاش کنید." else "The AI translation could not be read; try again."))
                     aiIndexes.forEachIndexed { i, idx ->
-                        translated[idx] = parsed[i]
+                        translated[idx] = harvestHarakat(parsed[i])
                         blockEngines[idx] = "AI Translation"
                     }
                     engines += "AI Translation"
@@ -1151,7 +1179,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
             val req = Prompts.buildText(AiTask.TRANSLATE, s.copy(translateMainTextOnly = false), text)
             return when (val o = router.run(Capability.TEXT, req, s.preferredModel, onModelActive, onPartial)) {
                 is AiRouter.Outcome.Ok -> {
-                    val translated = PersianPolish.polishIfPersian(normalizeTechnicalNotation(o.text), s.targetLanguage)
+                    val translated = PersianPolish.polishIfPersian(normalizeTechnicalNotation(harvestHarakat(o.text)), s.targetLanguage)
                     val now = System.currentTimeMillis()
                     dao.upsertCache(CacheEntity(pageKey, translated, o.model, now))
                     dao.upsertCache(CacheEntity(cKey, translated, o.model, now))

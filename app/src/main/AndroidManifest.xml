@@ -13,6 +13,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <queries>
+        <package android:name="com.google.android.apps.translate" />
+        <package android:name="com.socialnmobile.colordict" />
+        <package android:name="com.ichi2.anki" />
+    </queries>
+
     <application
         android:name=".ReaderApp"
         android:allowBackup="false"

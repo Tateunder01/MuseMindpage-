@@ -213,6 +213,14 @@ fun SettingsScreen(vm: AiViewModel, pomodoro: PomodoroManager, onBack: () -> Uni
                     LangRow(selected = settings.studyLanguage, options = Languages.targets, onSelect = vm::setStudyLanguage)
                     HorizontalDivider(Modifier.padding(vertical = 12.dp))
                     Text(if (isFa) "ترجمه و دیکشنری" else "Translation and dictionary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    var dictionary by remember { mutableStateOf(SelectionPrefs.dictionary(context)) }
+                    Text(if (isFa) "دیکشنری برای متن انتخاب‌شده" else "Dictionary for selected text", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((id, name) in listOf("google" to "Google Translate", "colordict" to "ColorDict")) {
+                            FilterChip(selected = dictionary == id, onClick = { dictionary = id; SelectionPrefs.setDictionary(context, id) }, label = { Text(name) })
+                        }
+                    }
                     Text(str.translationEngineLabel, style = MaterialTheme.typography.labelLarge)
                     FlowRow(
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -303,6 +311,7 @@ fun SettingsScreen(vm: AiViewModel, pomodoro: PomodoroManager, onBack: () -> Uni
                     }
                     HorizontalDivider(Modifier.padding(vertical = 12.dp))
                     Text(if (isFa) "پخش صوتی" else "Audio playback", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    MyVoiceSection(isFa)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(str.highlightPdfTitle, style = MaterialTheme.typography.bodyLarge)

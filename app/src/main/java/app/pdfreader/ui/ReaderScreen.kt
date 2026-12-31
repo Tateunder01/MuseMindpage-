@@ -1,4 +1,5 @@
 package app.pdfreader.ui
+import androidx.compose.material.icons.filled.Style
 import app.pdfreader.ui.l10n.tr
 import kotlinx.coroutines.ensureActive
 import androidx.compose.foundation.gestures.scrollBy
@@ -1397,6 +1398,7 @@ fun ReaderScreen(
             )
         }
 
+        var markColor by remember { mutableStateOf(SelectionPrefs.color(context, HIGHLIGHT_COLORS.first())) }
         // Boox-inspired selection toolbar: palette/style controls above a compact icon strip.
         if (selection.sel != null && !selecting) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1417,19 +1419,22 @@ fun ReaderScreen(
                     ) {
                         Column(Modifier.padding(horizontal = 9.dp, vertical = 7.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                // Highlight styles, matching the three A-style controls in the reference.
-                                Box(Modifier.size(31.dp).clip(CircleShape).background(Color(0xFFFFD54F)).clickable { commitSelection(0xFFFFD54F.toInt(), "") }, contentAlignment = Alignment.Center) {
-                                    Text("A", color = Color.Black, fontWeight = FontWeight.Bold)
-                                }
-                                Box(Modifier.size(31.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).clickable { commitSelection(0xFF43A047.toInt(), "", 1) }, contentAlignment = Alignment.Center) {
-                                    Text("A̲", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
-                                }
-                                Box(Modifier.size(31.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).clickable { commitSelection(0xFF42A5F5.toInt(), "", 2) }, contentAlignment = Alignment.Center) {
-                                    Text("A〰", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
+                                // The colours only choose; the three A buttons and the brush mark the text.
+                                for (kind in 0..2) {
+                                    Box(
+                                        Modifier.size(31.dp).clip(CircleShape).background(Color(markColor))
+                                            .clickable { commitSelection(markColor, "", kind) },
+                                        contentAlignment = Alignment.Center,
+                                    ) { StyleIcon(kind, Color.Black) }
                                 }
                                 Spacer(Modifier.weight(1f))
                                 for (col in HIGHLIGHT_COLORS.take(5)) {
-                                    Box(Modifier.size(23.dp).clip(CircleShape).background(Color(col)).clickable { commitSelection(col, "") })
+                                    Box(
+                                        Modifier.size(27.dp)
+                                            .border(2.dp, if (col == markColor) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
+                                            .padding(4.dp).clip(CircleShape).background(Color(col))
+                                            .clickable { markColor = col; SelectionPrefs.setColor(context, col) },
+                                    )
                                 }
                             }
                             Row(
@@ -1442,33 +1447,24 @@ fun ReaderScreen(
                                     Toast.makeText(context, if (uiStr.isFa) "کپی شد" else "Copied", Toast.LENGTH_SHORT).show()
                                     selection.clear()
                                 }) { Icon(Icons.Default.ContentCopy, contentDescription = if (uiStr.isFa) "کپی" else "Copy") }
-                                IconButton(onClick = { commitSelection(0xFFFFD54F.toInt(), "") }) { Icon(Icons.Default.Brush, contentDescription = if (uiStr.isFa) "هایلایت" else "Highlight") }
+                                IconButton(onClick = { commitSelection(markColor, "") }) { Icon(Icons.Default.Brush, contentDescription = if (uiStr.isFa) "هایلایت" else "Highlight") }
                                 IconButton(onClick = { noteOpen = true }) { Icon(Icons.Default.Edit, contentDescription = if (uiStr.isFa) "یادداشت" else "Note") }
                                 IconButton(onClick = { searchQuery = selection.text().trim(); searchOpen = true }) { Icon(Icons.Default.Search, contentDescription = if (uiStr.isFa) "جستجو" else "Search") }
                                 IconButton(onClick = {
-                                    val word = selection.text().trim().split(Regex("\\s+")).firstOrNull().orEmpty()
-                                    if (word.isNotBlank() && !openSystemDictionary(context, word)) dictionaryWord = word
-                                }) { Text("A", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
-                                IconButton(enabled = !selectionTranslationBusy, onClick = {
+                                    val word = selection.text().trim()
+                                    if (word.isNotBlank()) addToAnki(context, word)
+                                    selection.clear()
+                                }) { Icon(Icons.Default.Style, contentDescription = "AnkiDroid") }
+                                IconButton(onClick = {
                                     val q = selection.text().trim()
-                                    val page = selection.sel?.page ?: return@IconButton
-                                    if (q.isBlank()) return@IconButton
-                                    selectionTranslation = null
-                                    selectionTranslationError = null
-                                    selectionTranslationBusy = true
-                                    scope.launch {
-                                        val result = ctrl.translateParagraph(state.uri, page, q)
-                                        selectionTranslation = result.text
-                                        selectionTranslationError = result.error
-                                        selectionTranslationBusy = false
-                                    }
+                                    if (q.isNotBlank()) lookUp(context, q)
+                                    selection.clear()
                                 }) { Icon(Icons.Default.Translate, contentDescription = if (uiStr.isFa) "ترجمه" else "Translate") }
                                 IconButton(onClick = {
                                     val page = selection.sel?.page ?: return@IconButton
                                     ctrl.start(doc, state.uri, page, ReadMode.ORIGINAL, state.name)
                                     selection.clear()
                                 }) { Icon(Icons.Default.Headphones, contentDescription = if (uiStr.isFa) "خواندن صفحه" else "Read page") }
-                                IconButton(onClick = { listOpen = true }) { Icon(Icons.Default.Build, contentDescription = if (uiStr.isFa) "ابزارها" else "Tools") }
                             }
                         }
                     }
