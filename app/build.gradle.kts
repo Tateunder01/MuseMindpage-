@@ -13,8 +13,8 @@ android {
         applicationId = "app.mindpage"
         minSdk = 26
         targetSdk = 36
-        versionCode = 112
-        versionName = "0.1.112"
+        versionCode = 113
+        versionName = "0.1.113"
         // Phones only: drops the x86 native libraries (emulators) and makes the APK noticeably smaller.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
