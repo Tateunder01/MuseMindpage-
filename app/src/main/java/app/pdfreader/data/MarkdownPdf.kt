@@ -144,7 +144,7 @@ object MarkdownPdf {
         // finished PDF back instead means guessing the order of Persian and English words from glyph positions.
         val speechPages = ArrayList<StringBuilder>()
         fun speak(raw: CharSequence) {
-            val t = raw.toString().replace("**", "").trim()
+            val t = raw.toString().replace("**", "").replace("\u2066", "").replace("\u2069", "").trim()
             if (t.isEmpty()) return
             while (speechPages.size < pageNum) speechPages.add(StringBuilder())
             speechPages[pageNum - 1].append(t).append("\n\n")
@@ -177,7 +177,8 @@ object MarkdownPdf {
         }
 
         // Formats Markdown bold (**word**) into SpannableStringBuilder locally
-        fun parseSpannable(rawText: String): CharSequence {
+        fun parseSpannable(source: String): CharSequence {
+            val rawText = if (rtl) PageLayoutFix.isolateMeasures(source) else source
             val sb = SpannableStringBuilder()
             var i = 0
             val len = rawText.length
@@ -245,8 +246,9 @@ object MarkdownPdf {
             val maxH = pageHeight * (if (isTable) 0.78f else 0.45f)
             if (h > maxH) { w = w * maxH / h; h = maxH }
             // The caption is measured first: picture and caption are one unit and never end up on two pages.
-            val capLayout = if (caption.isEmpty()) null else StaticLayout.Builder.obtain(caption, 0, caption.length, metaPaint, contentWidth)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            val capText = if (rtl) PageLayoutFix.isolateMeasures(caption) else caption
+            val capLayout = if (caption.isEmpty()) null else StaticLayout.Builder.obtain(capText, 0, capText.length, metaPaint, contentWidth)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER) // centred under its picture
                 .setLineSpacing(2f, 1.25f)
                 .setIncludePad(false)
                 .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
@@ -502,7 +504,7 @@ object MarkdownPdf {
             y += bannerH + 16f
         }
 
-        val lines = cleanMarkdown(markdown).split("\n")
+        val lines = cleanMarkdown(PageLayoutFix.tidy(markdown)).split("\n")
         val para = StringBuilder()
         val tableBuf = mutableListOf<List<String>>()
 
