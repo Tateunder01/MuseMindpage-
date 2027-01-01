@@ -48,12 +48,13 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
     )
 
     private fun finalKey(task: AiTask, docUri: String, page: Int, s: ReadingSettings) = sha256(
-        "v23${if (task == AiTask.TRANSLATE) "f1" else ""}|$docUri${app.pdfreader.data.DocPurge.tag(docUri)}|$page|${task.name}|${if (task == AiTask.TRANSLATE) s.translationEngine else "ai"}|${s.sourceLanguage}|${s.targetLanguage}|${s.profile.name}|${s.aiTypedTextCleanup}|${s.localPageCleanup}|" +
+        "v23${if (task == AiTask.TRANSLATE) "f2" else ""}|$docUri${app.pdfreader.data.DocPurge.tag(docUri)}|$page|${task.name}|${if (task == AiTask.TRANSLATE) s.translationEngine else "ai"}|${s.sourceLanguage}|${s.targetLanguage}|${s.profile.name}|${s.aiTypedTextCleanup}|${s.localPageCleanup}|" +
             (if (s.profile == ReadingProfile.CUSTOM) s.customInstruction else "") + (if (s.aiTypedTextCleanup) "|harakat1" else "")
     )
 
     private fun contentKey(task: AiTask, s: ReadingSettings, text: String): String = sha256(
-        "v15|content|${task.name}|${if (task == AiTask.TRANSLATE) s.translationEngine else "ai"}|${s.targetLanguage}|${s.profile.name}|" +
+        // Only translation output changed (stricter prompt); handout/explain caches stay valid.
+        "${if (task == AiTask.TRANSLATE) "v16" else "v15"}|content|${task.name}|${if (task == AiTask.TRANSLATE) s.translationEngine else "ai"}|${s.targetLanguage}|${s.profile.name}|" +
             (if (s.profile == ReadingProfile.CUSTOM) s.customInstruction else "") + "|" +
             sha256(text.trim().lowercase())
     )
@@ -823,7 +824,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
     suspend fun translateSegments(docUri: String, page: Int, s: ReadingSettings, segments: List<String>): SegmentResult {
         if (segments.isEmpty()) return SegmentResult(emptyList(), null)
         val engine = s.translationEngine
-        val key = sha256("seg|v9|$docUri${app.pdfreader.data.DocPurge.tag(docUri)}|$page|$engine|${s.sourceLanguage}|${s.targetLanguage}|${s.translateMainTextOnly}|${s.profile.name}|${if (s.profile == ReadingProfile.CUSTOM) s.customInstruction else ""}|" + segments.joinToString(""))
+        val key = sha256("seg|v10|$docUri${app.pdfreader.data.DocPurge.tag(docUri)}|$page|$engine|${s.sourceLanguage}|${s.targetLanguage}|${s.translateMainTextOnly}|${s.profile.name}|${if (s.profile == ReadingProfile.CUSTOM) s.customInstruction else ""}|" + segments.joinToString(""))
         dao.cached(key)?.let { c -> parseSegments(c.text, segments.size)?.let { return SegmentResult(it, null, c.model) } }
 
         if (s.translationEngine == "google") {
@@ -1032,7 +1033,7 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
         val engines = linkedSetOf<String>()
         val blockEngines = blocks.map { if (it.kind == "protected") "Protected formula" else "" }.toMutableList()
         val blockKeys = blocks.map { block ->
-            "block_translation|v4|${s.sourceLanguage}|${s.targetLanguage}|${s.profile.name}|${if (s.profile == ReadingProfile.CUSTOM) s.customInstruction else ""}|${sha256(block.kind + "|" + block.raw)}"
+            "block_translation|v5|${s.sourceLanguage}|${s.targetLanguage}|${s.profile.name}|${if (s.profile == ReadingProfile.CUSTOM) s.customInstruction else ""}|${sha256(block.kind + "|" + block.raw)}"
         }
         val cachedBlocks = blockKeys.map { dao.cached(it) }
         cachedBlocks.forEachIndexed { index, cached ->
@@ -2856,9 +2857,9 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
         // Phase 1b: a sentence that runs over a page break is made whole (the open start of the next page moves to
         // this page, and is removed from that page), so each page is translated as complete sentences.
         val flowBases = HashMap<Int, String?>()
-        for (sl in slots) sl.extracted?.let { flowBases[sl.page] = TextQuality.stripPageFurniture(TextQuality.stripChannelHandles(it)).trim() }
+        for (sl in slots) sl.extracted?.let { flowBases[sl.page] = app.pdfreader.data.PageLayoutFix.floatEdges(TextQuality.stripPageFurniture(TextQuality.stripChannelHandles(it))) }
         suspend fun flowOf(p: Int): String? =
-            if (flowBases.containsKey(p)) flowBases[p] else flowBase(doc, docUri, p, s, true).also { flowBases[p] = it }
+            if (flowBases.containsKey(p)) flowBases[p] else flowBase(doc, docUri, p, s, true)?.let { app.pdfreader.data.PageLayoutFix.floatEdges(it) }.also { flowBases[p] = it }
         for (sl in slots) {
             val ex = sl.extracted ?: continue
             val joined = joinAcrossPages(flowBases[sl.page] ?: ex, { flowOf(sl.page - 1) }, { flowOf(sl.page + 1) })
@@ -2995,9 +2996,13 @@ private fun extractKey(docUri: String, page: Int, s: ReadingSettings, structured
                 val rx = mentionRx(pl.kind, pl.label)
                 var pi = -1
                 var li = -1
+                val captionLine = Regex("^[\\s*«(]*(?:شکل|جدول|Figure|Table)\\s*\\d+(?:[.\\-–]\\d+)*[^.!?؟]{0,90}\\.?[\\s*»)]*$")
+                val headingLine = Regex("^\\s*(#.*|\\*\\*[^*]+\\*\\*\\s*:?\\s*)$")
+                // "Figure 11.2 shows …" is a body sentence naming the picture, not its caption.
+                val captionVerb = Regex("(?i)\\b(is|are|shows?|lists?|presents?|gives?)\\b|نشان|بیان می|است(?![\\u0600-\\u06FF])")
                 search@ for (a2 in pageLines.indices) {
                     for ((i, l) in pageLines[a2].withIndex()) {
-                        if (l.startsWith("#") || pipeRow(l) || l.trim().startsWith("[[")) continue
+                        if (pipeRow(l) || l.trim().startsWith("[[") || headingLine.matches(l) || (captionLine.matches(digits(l.trim())) && !captionVerb.containsMatchIn(l))) continue
                         if (rx.containsMatchIn(digits(l))) { pi = a2; li = i; break@search }
                     }
                 }

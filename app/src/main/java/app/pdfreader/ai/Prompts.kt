@@ -29,7 +29,7 @@ object Prompts {
     private fun qualityRules(s: ReadingSettings): String =
         if (s.targetLanguage != "fa") ""
         else """
-                12. PERSIAN QUALITY (very important): write fluent, natural, idiomatic Iranian Persian, the way a skilled technical translator would, never word-for-word. Re-order clauses so every sentence reads naturally in Persian and avoid clumsy passive constructions. Use the Persian terms that Iranian university textbooks use; when a technical term has no common Persian equivalent keep the English term in Latin letters instead of inventing one, and give the English in parentheses only the first time a less familiar Persian term appears. Use ONE consistent Persian term for each concept across the whole text. Use correct Persian typography: half-space (ZWNJ) in می‌شود، نمی‌توان، کتاب‌ها، خانه‌ی; Persian punctuation ، ؛ ؟ and « » for quotation marks. Keep Latin acronyms and equipment tags unchanged (P&ID, BFW, P-125A). Register: clear, neutral textbook Persian, neither colloquial nor archaic.
+                15. PERSIAN QUALITY (very important): write fluent, natural, idiomatic Iranian Persian, the way a skilled technical translator would, never word-for-word. Re-order clauses so every sentence reads naturally in Persian and avoid clumsy passive constructions. Use the Persian terms that Iranian university textbooks use; when a technical term has no common Persian equivalent keep the English term in Latin letters instead of inventing one, and give the English in parentheses only the first time a less familiar Persian term appears. Use ONE consistent Persian term for each concept across the whole text. Use correct Persian typography: half-space (ZWNJ) in می‌شود، نمی‌توان، کتاب‌ها، خانه‌ی; Persian punctuation ، ؛ ؟ and « » for quotation marks. Keep Latin acronyms and equipment tags unchanged (P&ID, BFW, P-125A). Register: clear, neutral textbook Persian, neither colloquial nor archaic.
         """.trimEnd()
 
     fun buildExtract(s: ReadingSettings, jpeg: ByteArray): AiRequest {
@@ -207,6 +207,9 @@ object Prompts {
                 9. Before finalizing, check the translation against the input in order: every main-body paragraph, heading, bullet, numbered item, equation, and table row must have a corresponding translated element. Do not translate figure captions or text embedded in diagrams/illustrations. Do not add explanations about omitted material.
                 10. Translate all readable MAIN-BODY content that carries meaning. Do not summarize, omit body sentences, reorder content, or invent content. The only intentional omissions are figure captions and text embedded in diagrams/illustrations as specified above.
                 11. Return clean Markdown only: preserve **bold**, *italic*, lists, headings and table layout (keep the merged-cell markers < and ^ exactly as they are, translate only the text cells); do not wrap the entire answer in a code block.
+                12. NEVER output words that live inside a picture or table, in any form: no axis labels, no symbol or part names, no list of cells joined with "|" or commas, no scale values. The reader sees the picture itself.
+                13. A sentence interrupted by a figure, table, caption, footnote or page header is ONE sentence: translate it completely and continue it. Never end a sentence with "..." unless the source does.
+                14. A numbered heading (like 11.6.2) is alone on its own line; its text starts in a new paragraph.
 ${qualityRules(s)}${harakatRule(s)}
                 Output ONLY the translation.
             """.trimIndent()
@@ -230,6 +233,9 @@ ${qualityRules(s)}${harakatRule(s)}
             "Keep table captions and technical labels (do not transcribe table rows; the app inserts tables as pictures), formulas, code and lists in their original structure. " +
             "Keep clear standalone section and subsection headings on their own line and format them in Markdown bold (**heading**); keep a blank line before the following paragraph. Preserve any existing bold/italic emphasis. " +
             "Preserve numbers, units, formulas, acronyms. " +
+            "Never output words that live inside a picture or table (axis labels, part names, cells joined with \"|\" or commas, scale values); the reader sees the picture itself. " +
+            "A sentence interrupted by a figure, table, caption, footnote or page header is one sentence: translate it completely and never end it with \"...\" unless the source does. " +
+            "A numbered heading (like 11.6.2) stands alone on its own line and its text starts in a new paragraph. " +
             (if (s.targetLanguage == "fa") "Write fluent, natural, idiomatic Iranian Persian (not word-for-word), with consistent technical terms, half-space (ZWNJ) in words like می‌شود and کتاب‌ها, Persian punctuation (، ؛ ؟), and keep Latin acronyms and tags unchanged. " else "") +
             "Output ONLY the numbered blocks, nothing else before or after.${harakatRule(s)}${hint(s)}\n\nSEGMENTS:\n$body"
         return AiRequest(prompt = prompt, task = AiTask.TRANSLATE)

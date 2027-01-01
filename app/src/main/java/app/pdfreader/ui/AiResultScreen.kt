@@ -695,7 +695,7 @@ fun parseMarkdownInline(
     primaryColor: Color = Color.Unspecified,
     codeBackground: Color = Color.Unspecified,
 ): AnnotatedString {
-    val cleaned = cleanLatexAndSymbols(raw)
+    val cleaned = app.pdfreader.data.PageLayoutFix.isolateMeasures(cleanLatexAndSymbols(raw))
     return buildAnnotatedString {
         val pattern = Regex("""(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|`|\*\*|\*)""")
         var lastIdx = 0
@@ -799,6 +799,13 @@ fun parseAiContentBlocks(text: String): List<AiContentBlock> {
             line.matches(Regex("""^\*\*.+\*\*$""")) -> {
                 flushParagraph()
                 blocks.add(AiContentBlock.Header(line.removePrefix("**").removeSuffix("**").trim(), 3))
+            }
+            // "**11.6.2 Title** body…" — the numbered heading is its own blue header, the body a paragraph.
+            Regex("""^\*\*\s*([0-9۰-۹]+(?:[.٫][0-9۰-۹]+)+\s+[^*]{2,90}?)\s*\*\*\s*:?\s+(.+)$""").find(line) != null -> {
+                flushParagraph()
+                val m = Regex("""^\*\*\s*([0-9۰-۹]+(?:[.٫][0-9۰-۹]+)+\s+[^*]{2,90}?)\s*\*\*\s*:?\s+(.+)$""").find(line)!!
+                blocks.add(AiContentBlock.Header(m.groupValues[1].trim(), 3))
+                blocks.add(AiContentBlock.Paragraph(m.groupValues[2].trim()))
             }
             line.matches(Regex("""^\d+[\.\)]\s+.*""")) -> {
                 flushParagraph()
